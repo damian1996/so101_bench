@@ -93,6 +93,19 @@ Or on the host if you have Python 3.11+ available:
 python scripts/score_eval.py --tasks tasks/val_set.jsonl --log outputs/val_eval.log
 ```
 
+## 6. Publish the image for Vast.ai
+
+Vast.ai pulls images from a registry, so push the built image to Docker Hub
+(repository must be public):
+
+```bash
+docker build --pull -t <dockerhub_user>/so101-bench:5.1 .
+docker login
+docker push <dockerhub_user>/so101-bench:5.1
+```
+
+See `vast_ai_guide.md` for the full Vast.ai + WebRTC streaming walkthrough.
+
 ## Notes
 
 - The `--gpus all` flag and the NVIDIA runtime are required at **run** time; the

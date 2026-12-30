@@ -28,15 +28,60 @@ ENV HOME=/root \
 
 ARG ISAACLAB_VERSION=v2.3.2
 ARG ISAACLAB_REPO=https://github.com/isaac-sim/IsaacLab.git
+ARG GALAXEAVLA_VERSION=89f2322
+ARG GALAXEAVLA_REPO=https://github.com/OpenGalaxea/GalaxeaVLA.git
+ARG GALAXEAVLA_ROOT=/root/g05/GalaxeaVLA
 
-# System tools needed for cloning / building / diagnostics
+# System tools needed for cloning / building / diagnostics.
+# openssh-server + sshd host keys are needed when running this image on Vast.ai
+# (SSH launch mode); tmux/screen/rsync/jq are handy for remote sessions.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         curl \
         ca-certificates \
         build-essential \
+        cmake \
+        ninja-build \
         ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+        openssh-server \
+        tmux \
+        screen \
+        rsync \
+        jq \
+        iproute2 \
+        net-tools \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /run/sshd \
+    && ssh-keygen -A \
+    && sed -i 's/#\?PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config \
+    && sed -i 's/#\?PubkeyAuthentication.*/PubkeyAuthentication yes/' /etc/ssh/sshd_config
+
+# uv is used for the GalaxeaVLA / G0.5 inference environment (Python 3.10)
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
+    && ln -sf /root/.local/bin/uv /usr/local/bin/uv \
+    && ln -sf /root/.local/bin/uvx /usr/local/bin/uvx
+
+# GalaxeaVLA (G0.5) inference environment: pinned repo + uv venv
+# (Python 3.10, torch 2.7.1 cu128, flash-attn-4, flash-linear-attention),
+# FA2 fallback patch for GPUs below sm90 (RTX 3090/4090/L40S), the prebuilt
+# FlashAttention-2 wheel the patch falls back to, and fastapi/uvicorn for
+# scripts/g05_server.py. Model weights/processor are NOT baked in: they are
+# downloaded at runtime (OpenGalaxea/G05 is gated, see vast_ai_guide.md).
+COPY scripts/G05_fine_tuning/patches/galaxeavla_89f2322.patch /tmp/galaxeavla_89f2322.patch
+ENV CMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    UV_CACHE_DIR=/root/.cache/uv
+RUN mkdir -p /root/g05 \
+    && git clone "${GALAXEAVLA_REPO}" "${GALAXEAVLA_ROOT}" \
+    && git -C "${GALAXEAVLA_ROOT}" checkout "${GALAXEAVLA_VERSION}" \
+    && git -C "${GALAXEAVLA_ROOT}" apply /tmp/galaxeavla_89f2322.patch \
+    && cd "${GALAXEAVLA_ROOT}" \
+    && uv sync --index-strategy unsafe-best-match \
+    && uv pip install --python "${GALAXEAVLA_ROOT}/.venv/bin/python" \
+        fastapi \
+        'uvicorn[standard]' \
+        'https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3+cu12torch2.7cxx11abiTRUE-cp310-cp310-linux_x86_64.whl' \
+    && "${GALAXEAVLA_ROOT}/.venv/bin/python" -c "import torch, g05, fastapi; print('G0.5 env:', torch.__version__, torch.cuda.is_available())" \
+    && rm -rf /root/.cache/uv /tmp/galaxeavla_89f2322.patch
 
 # Isaac Lab 2.3 (bundled extensions: isaaclab, assets, tasks, rl, mimic).
 # The NGC Isaac Sim image ships Isaac Sim in /isaac-sim; Isaac Lab expects it
